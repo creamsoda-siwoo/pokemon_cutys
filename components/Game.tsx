@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ACHIEVEMENTS, art, DIFFICULTY, Difficulty, effectiveness, endlessStage, evoLine, FLOORS_PER_REGION, getRegion, isEndless,
-  EMPTY_ITEMS, formAtLevel, ItemKey, ITEMS, MOVES, REGIONS, RIVAL_NAME, RIVAL_STARTER, SHINY_RATE, STONE_KEYS, STONES,
+  EMPTY_ITEMS, ENDLESS_BOSSES, ENDLESS_POOL, formAtLevel, ItemKey, Weather, WEATHER, ITEMS, MOVES, REGIONS, RIVAL_NAME, RIVAL_STARTER, SHINY_RATE, STONE_KEYS, STONES,
   SPECIES, STARTERS, TYPE_COLOR, Type,
 } from "@/lib/data";
 import {
@@ -31,6 +31,7 @@ interface Run {
   region: number; floor: number; choices: NodeKind[]; wins: number; caught: number;
   difficulty?: Difficulty;
   starter?: number; rivalWins?: number;
+  box?: Mon[];
 }
 interface Meta { dex: number[]; bestRegion: number; clears: number; ach?: string[]; shinies?: number[]; bestEndless?: number }
 interface After { evos: string[]; recruit: Mon | null; next: "map" | "region" | "victory" | "stay"; stoneTo?: number }
@@ -42,6 +43,7 @@ interface Ev {
 type Phase = "choose" | "anim" | "forceSwitch" | "won" | "lost";
 interface Battle {
   kind: "wild" | "elite" | "boss" | "trainer";
+  weather: Weather;
   queue: Mon[]; defeated: Mon[];
   party: Mon[]; active: number; pf: Fighter; ef: Fighter;
   items: Record<ItemKey, number>;
@@ -60,6 +62,8 @@ const NODE_INFO: Record<NodeKind, { emoji: string; name: string; desc: string }>
 };
 
 const MAX_PARTY = 4;
+const MAX_BOX = 12;
+const healed = (m: Mon): Mon => ({ ...m, hp: stats(m).maxHp, status: undefined });
 const SAVE_KEY = "pkrpg-run";
 const META_KEY = "pkrpg-meta";
 
@@ -130,6 +134,9 @@ export default function Game() {
   const [achToast, setAchToast] = useState<string | null>(null);
   const [diff, setDiff] = useState<Difficulty>("normal");
   const [detail, setDetail] = useState<Mon | null>(null);
+  const [boxSwap, setBoxSwap] = useState<number | null>(null);
+  const [dexOpen, setDexOpen] = useState(false);
+  const [dexSel, setDexSel] = useState<number | null>(null);
 
   const bRef = useRef<Battle | null>(null);
   const [battleView, setBattleView] = useState<Battle | null>(null);
@@ -335,20 +342,28 @@ export default function Game() {
   }
 
   // 영입
-  function acceptRecruit(replaceIdx?: number) {
+  function acceptRecruit(replaceIdx?: number, toBox = false) {
     if (!run || !after?.recruit) return;
     const m = { ...after.recruit, status: undefined, boss: false, foe: false };
     let party = [...run.party];
+    const box = [...(run.box ?? [])];
     if (party.length >= MAX_PARTY) {
-      if (replaceIdx === undefined) { setSwapFor(true); return; }
-      party = party.filter((_, i) => i !== replaceIdx);
+      if (replaceIdx === undefined && !toBox) { setSwapFor(true); return; }
+      if (toBox) {
+        if (box.length >= MAX_BOX) { setToast("박스가 가득 찼어요! (최대 12마리)"); return; }
+        box.push(healed(m));
+      } else {
+        const old = party[replaceIdx!];
+        party = party.filter((_, i) => i !== replaceIdx);
+        if (box.length < MAX_BOX) { box.push(healed(old)); setTimeout(() => setToast(`${sp(old).name}은(는) 박스로 갔다 📦`), 1900); }
+      }
     }
-    party.push(m);
+    if (!toBox) party.push(m);
     addDex(m.id);
     if (party.length >= MAX_PARTY) unlock("full_party");
     if (m.shiny) { unlock("shiny"); setMeta(mt => ({ ...mt, shinies: [...new Set([...(mt.shinies ?? []), m.id])] })); }
-    setRun({ ...run, party, caught: run.caught + 1 });
-    setToast(`${sp(m).name}이(가) 동료가 되었다! 🎉`); sfx("catch");
+    setRun({ ...run, party, box, caught: run.caught + 1 });
+    setToast(toBox ? `${sp(m).name}을(를) 박스에 맡겼다 📦` : `${sp(m).name}이(가) 동료가 되었다! 🎉`); sfx("catch");
     processAfter({ ...after, recruit: null });
   }
   function declineRecruit() { if (after) processAfter({ ...after, recruit: null }); }
@@ -394,6 +409,31 @@ export default function Game() {
     setToast("♾️ 무한의 탑에 도전! 몇 구역까지 갈 수 있을까?");
     setScreen("map");
   }
+  function deposit(idx: number) {
+    if (!run || run.party.length <= 1) return;
+    const box = [...(run.box ?? [])];
+    if (box.length >= MAX_BOX) { setToast("박스가 가득 찼어요!"); return; }
+    const m = run.party[idx];
+    box.push(healed(m));
+    setRun({ ...run, party: run.party.filter((_, i) => i !== idx), box });
+    setToast(`${sp(m).name}을(를) 박스에 맡겼다 📦 (HP 회복)`);
+  }
+  function withdraw(boxIdx: number, partyIdx?: number) {
+    if (!run) return;
+    const box = [...(run.box ?? [])];
+    const m = box[boxIdx];
+    let party = [...run.party];
+    if (partyIdx === undefined) {
+      if (party.length >= MAX_PARTY) { setBoxSwap(boxIdx); return; }
+      box.splice(boxIdx, 1); party.push(m);
+    } else {
+      const old = party[partyIdx];
+      box[boxIdx] = healed(old); party = party.map((x, i) => i === partyIdx ? m : x);
+    }
+    setBoxSwap(null);
+    setRun({ ...run, party, box });
+    setToast(`${sp(m).name}이(가) 파티에 합류했다!`); cry(m.id);
+  }
   function setLead(idx: number) {
     if (!run) return;
     const party = [...run.party]; const [m] = party.splice(idx, 1); party.unshift(m);
@@ -408,6 +448,7 @@ export default function Game() {
     const b: Battle = {
       kind, party, active, pf: { mon: party[active], atkStage: 0, defStage: 0 }, ef: { mon: enemy, atkStage: 0, defStage: 0 },
       items: { ...run.items }, events: [], evIdx: 0, phase: "anim", result: [], gold: 0, queue, defeated: [],
+      weather: pick(getRegion(run.region).weather ?? ["clear"]),
     };
     bRef.current = b;
     const intro = kind === "boss" ? `👑 ${getRegion(run.region).name}의 주인 ${sp(enemy).name}이(가) 나타났다!`
@@ -419,6 +460,7 @@ export default function Game() {
       { text: intro, pHp: b.pf.mon.hp, pIdx: active, eHp: enemy.hp, eRef: enemy },
       ...(kind === "trainer" ? [{ text: `${RIVAL_NAME}은(는) ${sp(enemy).name}을(를) 내보냈다!`, pHp: b.pf.mon.hp, pIdx: active, eHp: enemy.hp, eRef: enemy }] : []),
       ...(shinyIntro ? [{ text: shinyIntro, pHp: b.pf.mon.hp, pIdx: active, eHp: enemy.hp }] : []),
+      ...(b.weather !== "clear" ? [{ text: `${WEATHER[b.weather].emoji} ${WEATHER[b.weather].intro} (${WEATHER[b.weather].desc})`, pHp: b.pf.mon.hp, pIdx: active, eHp: enemy.hp, eRef: enemy }] : []),
       { text: `가라, ${sp(b.pf.mon).name}!`, pHp: b.pf.mon.hp, pIdx: active, eHp: enemy.hp, eRef: enemy },
     ];
     b.outcome = undefined;
@@ -470,7 +512,7 @@ export default function Game() {
       const move = side === "p" ? monMoves(att.mon)[moveIdx!] : enemyChoose(att, def);
       const label = `${side === "e" ? (b.kind === "wild" ? "야생 " : "상대 ") : ""}${name}의 ${move.name}!`;
       push(label);
-      const res = performMove(att, def, move);
+      const res = performMove(att, def, move, b.weather);
       if (res.damage > 0) {
         const tgt = side === "p" ? "e" : "p";
         push(label, { hit: tgt, dmg: { side: tgt, text: `-${res.damage}${res.crit ? "!!" : ""}`, color: res.eff > 1 ? "#f97316" : res.eff < 1 ? "#94a3b8" : "#ef4444" } });
@@ -675,14 +717,16 @@ export default function Game() {
             <button className={hasSave ? "" : "primary"} onClick={() => setScreen("starter")}>✨ 새 모험 시작</button>
           </div>
           <div className="metarow">
-            <span>📖 도감 {meta.dex.length} / {Object.keys(SPECIES).length}</span>
             <span>🏆 클리어 {meta.clears}회</span>
             <span>🗺️ 최고 도달 {meta.bestRegion >= REGIONS.length ? "정복!" : `${meta.bestRegion + 1}지역`}</span>
             <span>🌟 색이 다른 포켓몬 {meta.shinies?.length ?? 0}종</span>
             {(meta.bestEndless ?? 0) > 0 && <span>♾️ 무한의 탑 최고 {meta.bestEndless}구역</span>}
           </div>
-          <button onClick={() => setAchOpen(true)}>🏅 업적 {meta.ach?.length ?? 0} / {ACHIEVEMENTS.length}</button>
-          <div className="dexstrip">
+          <div className="btns">
+            <button onClick={() => setDexOpen(true)}>📖 도감 {meta.dex.length} / {Object.keys(SPECIES).length}</button>
+            <button onClick={() => setAchOpen(true)}>🏅 업적 {meta.ach?.length ?? 0} / {ACHIEVEMENTS.length}</button>
+          </div>
+          <div className="dexstrip clickable" onClick={() => setDexOpen(true)}>
             {Object.values(SPECIES).map(s => (
               <img key={s.id} src={art(s.id)} alt={s.name} title={meta.dex.includes(s.id) ? s.name : "???"}
                 className={meta.dex.includes(s.id) ? "" : "unknown"} />
@@ -799,7 +843,9 @@ export default function Game() {
             </div>
           ) : (
             <>
-              <p>파티가 가득 찼어요! 누구와 작별할까요?</p>
+              <p>파티가 가득 찼어요! 박스에 맡기거나, 파티의 포켓몬과 바꿀 수 있어요.</p>
+              <button className="primary" onClick={() => acceptRecruit(undefined, true)}>📦 {sp(after.recruit).name}을(를) 박스로 보내기 ({(run.box ?? []).length}/{MAX_BOX})</button>
+              <p className="muted small">또는 바꿀 포켓몬을 누르세요 (그 포켓몬은 박스로 가요)</p>
               <div className="partylist">
                 {run.party.map((m, i) => <MonMini key={m.uid} m={m} onClick={() => acceptRecruit(i)} />)}
               </div>
@@ -891,7 +937,9 @@ export default function Game() {
                 <div className="mm-actions">
                   <div className="movechips">{monMoves(m).map(mv => <span key={mv.name} style={{ borderColor: TYPE_COLOR[mv.type] }}>{mv.name}</span>)}</div>
                   <button onClick={() => { setDetail(m); cry(m.id); }}>📋 정보</button>
+                  {boxSwap !== null && <button className="primary" onClick={() => withdraw(boxSwap, i)}>↔ {sp(run.box![boxSwap]).name}와(과) 교체</button>}
                   {i > 0 && <button onClick={() => setLead(i)}>⭐ 선두로</button>}
+                  {run.party.length > 1 && boxSwap === null && <button onClick={() => deposit(i)}>📦 맡기기</button>}
                   {(["potion", "superPotion", "revive", "candy"] as ItemKey[]).filter(k => run.items[k] > 0).map(k =>
                     <button key={k} onClick={() => applyItemOutside(k, i)}>{ITEMS[k].emoji} {ITEMS[k].name}</button>)}
                   {STONE_KEYS.filter(k => run.items[k] > 0 && STONES[k]![m.id]).map(k =>
@@ -900,10 +948,116 @@ export default function Game() {
                 </div>
               } />
             ))}
-            <button className="primary" onClick={() => setPartyOpen(false)}>닫기</button>
+            <h3>📦 PC 박스 <small className="muted">({(run.box ?? []).length}/{MAX_BOX}) · 맡긴 포켓몬은 HP가 회복돼요</small></h3>
+            {boxSwap !== null && <p className="boxhint">위에서 <b>{sp(run.box![boxSwap]).name}</b>와(과) 바꿀 파티 포켓몬의 「↔ 교체」를 누르세요 <button onClick={() => setBoxSwap(null)}>취소</button></p>}
+            {(run.box ?? []).length === 0 ? <p className="muted small">비어 있어요. 파티가 가득 찼을 때 새 동료를 박스로 보낼 수 있어요.</p> : (
+              <div className="boxgrid">
+                {run.box!.map((m, i) => (
+                  <div key={m.uid} className={`boxmon ${boxSwap === i ? "sel" : ""}`}>
+                    <img src={monArt(m)} alt="" onClick={() => { setDetail(m); cry(m.id); }} />
+                    <small>{m.shiny && "✨"}{sp(m).name} Lv.{m.level}</small>
+                    <button onClick={() => withdraw(i)}>{run.party.length < MAX_PARTY ? "⬆️ 파티로" : "↔ 교체"}</button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <button className="primary" onClick={() => { setPartyOpen(false); setBoxSwap(null); }}>닫기</button>
           </div>
         </div>
       )}
+
+      {dexOpen && (
+        <div className="modal-bg" onClick={() => { setDexOpen(false); setDexSel(null); }}>
+          <div className="modal" onClick={e => e.stopPropagation()}>
+            {dexSel === null ? <>
+              <h2>📖 포켓몬 도감 <small className="muted">{meta.dex.length} / {Object.keys(SPECIES).length}</small></h2>
+              <p className="muted small">만난 포켓몬을 누르면 자세한 정보를 볼 수 있어요. ✨ 표시는 색이 다른 포켓몬을 동료로 만든 적이 있다는 뜻이에요.</p>
+              <div className="dexgrid">
+                {Object.values(SPECIES).sort((a, b) => a.id - b.id).map(s => {
+                  const seen = meta.dex.includes(s.id);
+                  return (
+                    <button key={s.id} className={`dexcell ${seen ? "" : "unseen"}`} disabled={!seen}
+                      onClick={() => { setDexSel(s.id); cry(s.id); }} style={{ ["--tc" as string]: TYPE_COLOR[s.type] }}>
+                      <img src={art(s.id)} alt="" />
+                      <small>No.{String(s.id).padStart(3, "0")}</small>
+                      <b>{seen ? s.name : "???"}{meta.shinies?.includes(s.id) && " ✨"}</b>
+                    </button>
+                  );
+                })}
+              </div>
+              <button className="primary" onClick={() => setDexOpen(false)}>닫기</button>
+            </> : <SpeciesCard id={dexSel} shinyOwned={!!meta.shinies?.includes(dexSel)} seen={meta.dex}
+              onPick={id => { setDexSel(id); cry(id); }} onBack={() => setDexSel(null)} />}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ================== 도감 상세 ==================
+function habitats(id: number): string[] {
+  const out: string[] = [];
+  if (STARTERS.includes(id)) out.push("🎒 처음 고르는 파트너");
+  REGIONS.forEach(r => {
+    if (r.wild.includes(id)) out.push(`${r.emoji} ${r.name} · 야생`);
+    else if (r.elite.includes(id)) out.push(`${r.emoji} ${r.name} · 강한 포켓몬`);
+    if (r.boss.id === id) out.push(`${r.emoji} ${r.name} · 👑 보스`);
+  });
+  if (ENDLESS_POOL.includes(id)) out.push("♾️ 무한의 탑 · 야생");
+  if (ENDLESS_BOSSES.includes(id)) out.push("♾️ 무한의 탑 · 👑 보스");
+  const prev = Object.values(SPECIES).find(x => x.evo && (x.evo.to === id || x.evo.choices?.includes(id)));
+  const stone = STONE_KEYS.find(k => Object.entries(STONES[k]!).some(([from, to]) => to === id && +from === prev?.id));
+  if (prev) out.push(`✨ ${prev.name}에게서 진화${stone ? ` (${ITEMS[stone].name} 또는 레벨)` : prev.evo!.choices ? ` (Lv.${prev.evo!.level}에 선택)` : ` (Lv.${prev.evo!.level})`}`);
+  return out;
+}
+function SpeciesCard({ id, shinyOwned, seen, onPick, onBack }: {
+  id: number; shinyOwned: boolean; seen: number[]; onPick: (id: number) => void; onBack: () => void;
+}) {
+  const [shiny, setShiny] = useState(false);
+  const s = SPECIES[id];
+  const base: [string, number][] = [["HP", s.hp], ["공격", s.atk], ["방어", s.def], ["스피드", s.spd]];
+  return (
+    <div className="detail" style={{ ["--tc" as string]: TYPE_COLOR[s.type] }}>
+      <div className="detail-head">
+        <img className={shiny ? "shiny-glow" : ""} src={art(id, shiny)} alt={s.name} />
+        <div>
+          <h2>{s.name}</h2>
+          <p><TypeBadge t={s.type} /> <span className="muted small">No.{String(id).padStart(3, "0")}</span></p>
+          {shinyOwned && <button onClick={() => setShiny(!shiny)}>{shiny ? "🎨 원래 색 보기" : "✨ 색이 다른 모습 보기"}</button>}
+        </div>
+      </div>
+      <h3>종족값</h3>
+      <div className="statlist">
+        {base.map(([label, v]) => (
+          <div key={label} className="statrow"><span>{label}</span><b>{v}</b>
+            <div className="statbar"><div style={{ width: `${Math.min(100, v / 160 * 100)}%` }} /></div></div>
+        ))}
+        <div className="statrow"><span>합계</span><b>{s.hp + s.atk + s.def + s.spd}</b><div /></div>
+      </div>
+      <h3>만날 수 있는 곳</h3>
+      <ul className="habitats">{habitats(id).map(h => <li key={h}>{h}</li>)}</ul>
+      {STONE_KEYS.filter(k => STONES[k]![id]).map(k => <p key={k} className="small">{ITEMS[k].emoji} {ITEMS[k].name}을(를) 쓰면 {SPECIES[STONES[k]![id]].name}(으)로 진화</p>)}
+      <h3>진화 단계</h3>
+      <div className="evoline">
+        {evoLine(id).map((stage, i) => (
+          <div key={i} className="evostage-wrap">
+            {i > 0 && <span className="evoarrow">→</span>}
+            <div className="evostage">
+              {stage.map(x => {
+                const known = seen.includes(x);
+                return (
+                  <button key={x} className={`evomon ${x === id ? "cur" : ""}`} disabled={!known} onClick={() => onPick(x)}>
+                    <img src={art(x)} alt="" style={known ? undefined : { filter: "brightness(0)", opacity: .3 }} />
+                    <small>{known ? SPECIES[x].name : "???"}</small>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+      <button className="primary" onClick={onBack}>← 도감 목록</button>
     </div>
   );
 }
@@ -995,7 +1149,9 @@ function BattleView({ b, region, onAct, onForce, onSkip, onLeave, onLose }: {
   const caughtView = anim && ev?.ball;
 
   return (
-    <div className="panel battle" style={{ background: region.bg }}>
+    <div className={`panel battle weather-${b.weather}`} style={{ background: region.bg }}>
+      {b.weather !== "clear" && <div className="weather-fx" aria-hidden />}
+      {b.weather !== "clear" && <div className="weatherbadge" title={WEATHER[b.weather].desc}>{WEATHER[b.weather].emoji} {WEATHER[b.weather].name}</div>}
       <div className="field">
         <div className={`side player ${ev?.hit === "p" && anim ? "hit" : ""} ${pHp <= 0 ? "down" : ""}`} key={`p-${hitKey}`}>
           <div className="namecard">
@@ -1047,6 +1203,7 @@ function BattleView({ b, region, onAct, onForce, onSkip, onLeave, onLose }: {
                     <b>{mv.name}</b>
                     <small>{mv.type} · {mv.power ? `위력 ${mv.power}` : mv.desc}{mv.acc < 100 ? ` · 명중 ${mv.acc}` : ""}</small>
                     {eff > 1 && <span className="effhint good">효과 굉장!</span>}
+                    {mv.power > 0 && (WEATHER[b.weather].boost[mv.type] ?? 1) !== 1 && <span className="wxhint">{WEATHER[b.weather].emoji}{(WEATHER[b.weather].boost[mv.type] ?? 1) > 1 ? "↑" : "↓"}</span>}
                     {eff < 1 && <span className="effhint bad">별로…</span>}
                   </button>
                 );

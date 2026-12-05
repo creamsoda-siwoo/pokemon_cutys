@@ -234,3 +234,42 @@ h3 { font-size: 1rem; }
 .choice.c-rival { border-color: #0ea5e966; background: linear-gradient(180deg, #bae6fd55, var(--card)); }
 .rivalprev { width: 90px; height: 90px; }
 .stonebtn { border-color: #a855f7 !important; background: linear-gradient(90deg, #f3e8ff, #fff) !important; color: #111 !important; }
+
+/* 날씨 */
+.battle { position: relative; overflow: hidden; }
+.weatherbadge { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); z-index: 3; background: #000a; color: #fff;
+  font-size: .8rem; font-weight: 700; padding: 3px 10px; border-radius: 99px; }
+.weather-fx { position: absolute; inset: 0; pointer-events: none; z-index: 2; }
+.weather-rain .weather-fx { background-image: repeating-linear-gradient(105deg, #ffffff00 0 14px, #dbeafe99 14px 15px, #ffffff00 15px 30px);
+  background-size: 60px 60px; animation: rain .35s linear infinite; opacity: .8; }
+.weather-storm .weather-fx { background: repeating-linear-gradient(105deg, #ffffff00 0 14px, #c7d2fe88 14px 15px, #ffffff00 15px 30px);
+  background-size: 60px 60px; animation: rain .3s linear infinite, flash 4s infinite; }
+.weather-sun .weather-fx { background: radial-gradient(circle at 85% 8%, #fde68acc, #fbbf2444 25%, transparent 55%); animation: sunpulse 3s ease-in-out infinite; }
+.weather-fog .weather-fx { background: linear-gradient(90deg, #ffffff00, #e5e7ebaa, #ffffff00, #f3f4f6aa, #ffffff00); background-size: 200% 100%; animation: fog 9s linear infinite; }
+@keyframes rain { to { background-position: -20px 60px; } }
+@keyframes flash { 0%, 92%, 96%, 100% { background-color: transparent; } 94% { background-color: #fefce8cc; } }
+@keyframes sunpulse { 50% { opacity: .65; } }
+@keyframes fog { to { background-position: -200% 0; } }
+.wxhint { position: absolute; bottom: 6px; right: 8px; font-size: .72rem; font-weight: 800; }
+
+/* PC 박스 */
+.boxgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; }
+.boxmon { display: flex; flex-direction: column; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 12px; padding: 6px; font-size: .75rem; text-align: center; }
+.boxmon.sel { border: 2px solid var(--accent); }
+.boxmon img { width: 64px; height: 64px; object-fit: contain; cursor: pointer; }
+.boxmon button { padding: 3px 8px; font-size: .74rem; }
+.boxhint { background: color-mix(in srgb, var(--accent) 12%, var(--card)); border-radius: 10px; padding: 6px 10px; font-size: .85rem; }
+
+/* 도감 */
+.dexstrip.clickable { cursor: pointer; }
+.dexgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.dexcell { display: flex; flex-direction: column; align-items: center; padding: 4px; gap: 0; font-weight: 400; border-color: var(--line);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--tc) 14%, var(--card)), var(--card)); }
+.dexcell img { width: 60px; height: 60px; object-fit: contain; }
+.dexcell small { color: var(--muted); font-size: .65rem; }
+.dexcell b { font-size: .74rem; }
+.dexcell.unseen { background: var(--card); opacity: 1; }
+.dexcell.unseen img { filter: brightness(0); opacity: .25; }
+.habitats { margin: 0; padding-left: 20px; font-size: .88rem; line-height: 1.7; }
+.evomon:disabled { cursor: default; opacity: 1; }
+button.evomon { padding: 4px; font-weight: 400; }

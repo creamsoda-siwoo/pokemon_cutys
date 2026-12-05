@@ -184,28 +184,43 @@ export const ACHIEVEMENTS: { id: string; emoji: string; name: string; desc: stri
   { id: "rival3", emoji: "🤝", name: "영원한 라이벌", desc: "라이벌 하늘에게 3번 이기기" },
 ];
 
+// ---------- 날씨 ----------
+export type Weather = "clear" | "sun" | "rain" | "storm" | "fog";
+export const WEATHER: Record<Weather, { name: string; emoji: string; intro: string; desc: string; boost: Partial<Record<Type, number>>; acc: number }> = {
+  clear: { name: "맑음", emoji: "🌤️", intro: "", desc: "특별한 효과 없음", boost: {}, acc: 1 },
+  sun: { name: "쾌청", emoji: "☀️", intro: "햇살이 강하다!", desc: "불꽃 기술 1.3배 · 물 기술 0.7배", boost: { 불꽃: 1.3, 물: 0.7 }, acc: 1 },
+  rain: { name: "비", emoji: "🌧️", intro: "비가 내리고 있다!", desc: "물 기술 1.3배 · 불꽃 기술 0.7배", boost: { 물: 1.3, 불꽃: 0.7 }, acc: 1 },
+  storm: { name: "번개폭풍", emoji: "⛈️", intro: "번개가 치고 있다!", desc: "전기 기술 1.3배 · 드래곤 기술 1.2배", boost: { 전기: 1.3, 드래곤: 1.2 }, acc: 1 },
+  fog: { name: "안개", emoji: "🌫️", intro: "짙은 안개가 꼈다!", desc: "모든 기술 명중 0.9배 · 고스트 기술 1.2배", boost: { 고스트: 1.2 }, acc: 0.9 },
+};
+
 export interface Region {
   name: string; emoji: string; bg: string; levels: [number, number];
   wild: number[]; elite: number[]; boss: { id: number; level: number };
+  weather?: Weather[];
 }
 export const REGIONS: Region[] = [
   { name: "초록빛 숲", emoji: "🌳", bg: "linear-gradient(#bbf7d0,#4ade80)", levels: [2, 4],
-    wild: [16, 19, 43, 133, 35, 39, 52], elite: [133, 43, 52], boss: { id: 143, level: 5 } },
+    wild: [16, 19, 43, 133, 35, 39, 52], elite: [133, 43, 52], boss: { id: 143, level: 5 },
+    weather: ["clear", "clear", "clear", "sun", "rain"] },
   { name: "반짝이는 호수", emoji: "🌊", bg: "linear-gradient(#bae6fd,#38bdf8)", levels: [6, 8],
-    wild: [54, 60, 129, 100, 79, 118, 81, 258, 179], elite: [55, 61, 119, 82, 259], boss: { id: 130, level: 11 } },
+    wild: [54, 60, 129, 100, 79, 118, 81, 258, 179], elite: [55, 61, 119, 82, 259], boss: { id: 130, level: 11 },
+    weather: ["rain", "clear", "clear", "storm"] },
   { name: "으스스한 동굴", emoji: "🦇", bg: "linear-gradient(#c4b5fd,#4c1d95)", levels: [10, 12],
-    wild: [92, 66, 63, 93, 355, 280, 447, 302], elite: [67, 64, 356, 281, 448], boss: { id: 94, level: 15 } },
+    wild: [92, 66, 63, 93, 355, 280, 447, 302], elite: [67, 64, 356, 281, 448], boss: { id: 94, level: 15 },
+    weather: ["fog", "clear", "clear"] },
   { name: "불타는 화산", emoji: "🌋", bg: "linear-gradient(#fed7aa,#dc2626)", levels: [14, 16],
-    wild: [58, 37, 147, 148, 77, 371, 443], elite: [59, 38, 78, 372, 444], boss: { id: 149, level: 17 } },
+    wild: [58, 37, 147, 148, 77, 371, 443], elite: [59, 38, 78, 372, 444], boss: { id: 149, level: 17 },
+    weather: ["sun", "clear", "clear", "storm"] },
   { name: "최후의 탑", emoji: "🗼", bg: "linear-gradient(#e9d5ff,#1e1b4b)", levels: [20, 20],
-    wild: [], elite: [], boss: { id: 150, level: 21 } },
+    wild: [], elite: [], boss: { id: 150, level: 21 }, weather: ["storm"] },
 ];
 export const FLOORS_PER_REGION = 6; // 마지막 층은 보스
 
 // ---------- 무한의 탑 (클리어 후 도전) ----------
-const ENDLESS_POOL = [18, 20, 45, 55, 61, 80, 101, 134, 135, 136, 196, 197, 59, 38, 68, 65, 93, 148, 26, 3, 6, 9,
+export const ENDLESS_POOL = [18, 20, 45, 55, 61, 80, 101, 134, 135, 136, 196, 197, 59, 38, 68, 65, 93, 148, 26, 3, 6, 9,
   154, 157, 160, 36, 40, 53, 119, 82, 260, 181, 356, 282, 448, 302, 78, 373, 445];
-const ENDLESS_BOSSES = [143, 130, 94, 149, 249, 6, 9, 3, 384, 65, 68, 373, 445, 151, 150];
+export const ENDLESS_BOSSES = [143, 130, 94, 149, 249, 6, 9, 3, 384, 65, 68, 373, 445, 151, 150];
 export const isEndless = (idx: number) => idx >= REGIONS.length;
 export const endlessStage = (idx: number) => idx - REGIONS.length + 1;
 export function getRegion(idx: number): Region {
@@ -216,6 +231,7 @@ export function getRegion(idx: number): Region {
     name: `무한의 탑 ${t}구역`, emoji: "♾️", bg: "linear-gradient(#f5d0fe,#312e81)", levels: [base, base + 2],
     wild: ENDLESS_POOL, elite: ENDLESS_POOL,
     boss: { id: ENDLESS_BOSSES[(t - 1) % ENDLESS_BOSSES.length], level: base + 4 },
+    weather: ["clear", "sun", "rain", "storm", "fog"],
   };
 }
 

@@ -1,4 +1,4 @@
-import { SPECIES, MOVES, Move, effectiveness, movesFor, Species, art } from "./data";
+import { SPECIES, MOVES, Move, effectiveness, movesFor, Species, art, Weather, WEATHER } from "./data";
 
 export interface Mon {
   uid: string; id: number; level: number; xp: number; hp: number;
@@ -84,11 +84,12 @@ export interface HitResult {
 
 const stageMul = (s: number) => [1, 1.5, 2, 2.5, 3][Math.max(0, Math.min(4, s))];
 
-export function performMove(attacker: Fighter, defender: Fighter, move: Move): HitResult {
+export function performMove(attacker: Fighter, defender: Fighter, move: Move, weather: Weather = "clear"): HitResult {
+  const w = WEATHER[weather];
   const a = attacker.mon, d = defender.mon;
   const an = sp(a).name;
   const r: HitResult = { text: [], damage: 0, eff: 1, crit: false, missed: false, healed: 0 };
-  if (Math.random() * 100 >= move.acc) { r.missed = true; r.text.push("하지만 빗나갔다!"); return r; }
+  if (Math.random() * 100 >= move.acc * (move.power > 0 ? w.acc : 1)) { r.missed = true; r.text.push("하지만 빗나갔다!"); return r; }
 
   if (move.power === 0) {
     if (move.effect === "atkUp") { attacker.atkStage = Math.min(4, attacker.atkStage + 2); r.text.push(`${an}의 공격이 크게 올랐다! ⬆️`); }
@@ -108,7 +109,7 @@ export function performMove(attacker: Fighter, defender: Fighter, move: Move): H
   const stab = move.type === sp(a).type ? 1.3 : 1;
   const crit = Math.random() < 0.07;
   let dmg = ((2 * a.level / 5 + 2) * move.power * (atk / def)) / 50 + 2;
-  dmg = Math.max(1, Math.floor(dmg * stab * eff * (crit ? 1.5 : 1) * rand(0.85, 1)));
+  dmg = Math.max(1, Math.floor(dmg * stab * eff * (w.boost[move.type] ?? 1) * (crit ? 1.5 : 1) * rand(0.85, 1)));
   dmg = Math.min(dmg, d.hp);
   d.hp -= dmg;
   Object.assign(r, { damage: dmg, eff, crit });
