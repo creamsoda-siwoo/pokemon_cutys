@@ -179,6 +179,8 @@ export const ACHIEVEMENTS: { id: string; emoji: string; name: string; desc: stri
   { id: "hard_clear", emoji: "🔥", name: "진정한 챔피언", desc: "어려움 난이도로 클리어" },
   { id: "endless_1", emoji: "♾️", name: "끝없는 도전", desc: "무한의 탑 1구역 돌파" },
   { id: "endless_5", emoji: "🌌", name: "탑의 전설", desc: "무한의 탑 5구역 돌파" },
+  { id: "stage10", emoji: "🚀", name: "무한 모험가", desc: "무한 모드 스테이지 10 돌파" },
+  { id: "stage25", emoji: "🌠", name: "끝없는 전설", desc: "무한 모드 스테이지 25 돌파" },
   { id: "stone", emoji: "💎", name: "돌의 힘", desc: "진화의 돌로 포켓몬 진화시키기" },
   { id: "rival", emoji: "🧢", name: "라이벌 격파", desc: "라이벌 하늘에게 이기기" },
   { id: "rival3", emoji: "🤝", name: "영원한 라이벌", desc: "라이벌 하늘에게 3번 이기기" },
@@ -221,17 +223,31 @@ export const FLOORS_PER_REGION = 6; // 마지막 층은 보스
 export const ENDLESS_POOL = [18, 20, 45, 55, 61, 80, 101, 134, 135, 136, 196, 197, 59, 38, 68, 65, 93, 148, 26, 3, 6, 9,
   154, 157, 160, 36, 40, 53, 119, 82, 260, 181, 356, 282, 448, 302, 78, 373, 445];
 export const ENDLESS_BOSSES = [143, 130, 94, 149, 249, 6, 9, 3, 384, 65, 68, 373, 445, 151, 150];
-export const isEndless = (idx: number) => idx >= REGIONS.length;
-export const endlessStage = (idx: number) => idx - REGIONS.length + 1;
-export function getRegion(idx: number): Region {
-  if (!isEndless(idx)) return REGIONS[idx];
-  const t = endlessStage(idx);
-  const base = 20 + t * 3;
+/** story: 5개 지역 → (클리어 후) 무한의 탑 / infinite: 처음부터 끝없는 스테이지 */
+export type Mode = "story" | "infinite";
+export const isEndless = (idx: number, mode: Mode = "story") => mode === "infinite" || idx >= REGIONS.length;
+/** 무한 스테이지 번호 (1부터) */
+export const endlessStage = (idx: number, mode: Mode = "story") => mode === "infinite" ? idx + 1 : idx - REGIONS.length + 1;
+
+/** 무한 스테이지에서 돌아가며 나오는 테마 */
+const THEMES: Pick<Region, "name" | "emoji" | "bg" | "wild" | "elite" | "weather">[] = [
+  ...REGIONS.slice(0, 4).map(r => ({ name: r.name, emoji: r.emoji, bg: r.bg, wild: r.wild, elite: [...r.wild, ...r.elite], weather: r.weather })),
+  { name: "구름 위 하늘섬", emoji: "☁️", bg: "linear-gradient(#e0f2fe,#818cf8)", wild: ENDLESS_POOL, elite: ENDLESS_POOL, weather: ["clear", "storm", "sun"] },
+];
+const LEGENDS = [150, 249, 384, 151];
+
+export function getRegion(idx: number, mode: Mode = "story"): Region {
+  if (mode === "story" && idx < REGIONS.length) return REGIONS[idx];
+  const t = endlessStage(idx, mode);
+  if (mode === "infinite" && t <= 4) return REGIONS[t - 1];
+  const theme = THEMES[(t - 1) % THEMES.length];
+  const base = mode === "story" ? 20 + t * 3 : 14 + (t - 4) * 3;
+  // 5스테이지마다 전설의 포켓몬이 보스!
+  const regular = ENDLESS_BOSSES.filter(id => !LEGENDS.includes(id));
+  const boss = t % 5 === 0 ? LEGENDS[(t / 5 - 1) % LEGENDS.length] : regular[(t - 1) % regular.length];
   return {
-    name: `무한의 탑 ${t}구역`, emoji: "♾️", bg: "linear-gradient(#f5d0fe,#312e81)", levels: [base, base + 2],
-    wild: ENDLESS_POOL, elite: ENDLESS_POOL,
-    boss: { id: ENDLESS_BOSSES[(t - 1) % ENDLESS_BOSSES.length], level: base + 4 },
-    weather: ["clear", "sun", "rain", "storm", "fog"],
+    name: theme.name, emoji: theme.emoji, bg: theme.bg, levels: [base, base + 2],
+    wild: theme.wild, elite: theme.elite, boss: { id: boss, level: base + 4 }, weather: theme.weather,
   };
 }
 

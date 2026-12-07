@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  ACHIEVEMENTS, art, DIFFICULTY, Difficulty, effectiveness, endlessStage, evoLine, FLOORS_PER_REGION, getRegion, isEndless,
+  ACHIEVEMENTS, art, DIFFICULTY, Difficulty, Mode, effectiveness, endlessStage, evoLine, FLOORS_PER_REGION, getRegion, isEndless,
   EMPTY_ITEMS, ENDLESS_BOSSES, ENDLESS_POOL, formAtLevel, ItemKey, Weather, WEATHER, ITEMS, MOVES, REGIONS, RIVAL_NAME, RIVAL_STARTER, SHINY_RATE, STONE_KEYS, STONES,
   SPECIES, STARTERS, TYPE_COLOR, Type,
 } from "@/lib/data";
@@ -32,8 +32,9 @@ interface Run {
   difficulty?: Difficulty;
   starter?: number; rivalWins?: number;
   box?: Mon[];
+  mode?: Mode;
 }
-interface Meta { dex: number[]; bestRegion: number; clears: number; ach?: string[]; shinies?: number[]; bestEndless?: number }
+interface Meta { dex: number[]; bestRegion: number; clears: number; ach?: string[]; shinies?: number[]; bestEndless?: number; bestStage?: number }
 interface After { evos: string[]; recruit: Mon | null; next: "map" | "region" | "victory" | "stay"; stoneTo?: number }
 
 interface Ev {
@@ -71,8 +72,8 @@ const load = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem(
 const save = (k: string, v: unknown) => { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch {} };
 const clone = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
 
-function genChoices(region: number, floor: number): NodeKind[] {
-  if (floor >= FLOORS_PER_REGION - 1 || getRegion(region).wild.length === 0) return ["boss"];
+function genChoices(region: number, floor: number, mode?: Mode): NodeKind[] {
+  if (floor >= FLOORS_PER_REGION - 1 || getRegion(region, mode).wild.length === 0) return ["boss"];
   const weights: [NodeKind, number][] = [["battle", 45], ["elite", floor >= 1 ? 16 : 0], ["camp", 12], ["shop", 12], ["event", 15], ["rival", floor >= 2 ? 11 : 0]];
   const roll = () => {
     let r = rnd() * weights.reduce((a, [, w]) => a + w, 0);
@@ -133,6 +134,7 @@ export default function Game() {
   const [achOpen, setAchOpen] = useState(false);
   const [achToast, setAchToast] = useState<string | null>(null);
   const [diff, setDiff] = useState<Difficulty>("normal");
+  const [modeChoice, setModeChoice] = useState<Mode>("story");
   const [detail, setDetail] = useState<Mon | null>(null);
   const [boxSwap, setBoxSwap] = useState<number | null>(null);
   const [dexOpen, setDexOpen] = useState(false);
@@ -196,7 +198,7 @@ export default function Game() {
   function startRun(starterId: number) {
     const s = makeMon(starterId, 6);
     const r: Run = { party: [s], gold: 100, items: { ...EMPTY_ITEMS, potion: 3, ball: 3, revive: 1 }, starter: starterId,
-      region: 0, floor: 0, choices: genChoices(0, 0), wins: 0, caught: 0, difficulty: diff };
+      region: 0, floor: 0, choices: genChoices(0, 0, modeChoice), wins: 0, caught: 0, difficulty: diff, mode: modeChoice };
     addDex(starterId);
     setRun(r); setScreen("map");
   }
@@ -207,17 +209,21 @@ export default function Game() {
 
   function advance(r: Run): Run {
     const floor = r.floor + 1;
-    return { ...r, floor, choices: genChoices(r.region, floor) };
+    return { ...r, floor, choices: genChoices(r.region, floor, r.mode) };
   }
 
   function chooseNode(k: NodeKind) {
     if (!run) return;
-    const reg = getRegion(run.region);
+    const reg = getRegion(run.region, run.mode);
     if (k === "battle" || k === "elite" || k === "boss") {
       let enemy: Mon;
       if (k === "boss") enemy = makeFoe(reg.boss.id, reg.boss.level, true);
-      else if (k === "elite") enemy = makeFoe(pick(reg.elite), reg.levels[1] + randInt(1, 2));
-      else enemy = makeFoe(pick(reg.wild), randInt(reg.levels[0], reg.levels[1]));
+      else {
+        const lv = k === "elite" ? reg.levels[1] + randInt(1, 2) : randInt(reg.levels[0], reg.levels[1]);
+        const base = pick(k === "elite" ? reg.elite : reg.wild);
+        // 무한 스테이지에서는 레벨에 맞게 진화한 모습으로 등장
+        enemy = makeFoe(isEndless(run.region, run.mode) ? formAtLevel(base, lv) : base, lv);
+      }
       startBattle(k === "battle" ? "wild" : k, enemy);
       return;
     }
@@ -243,7 +249,7 @@ export default function Game() {
 
   function doEvent() {
     if (!run) return;
-    const reg = getRegion(run.region);
+    const reg = getRegion(run.region, run.mode);
     const r = rnd();
     if (r < 0.25) {
       const g = randInt(40, 90) + run.region * 20;
@@ -299,19 +305,29 @@ export default function Game() {
       save(SAVE_KEY, null); setHasSave(false); setScreen("victory"); return;
     }
     if (a.next === "region") {
+      const milestoneStone = pick(STONE_KEYS);
       setRun(r => {
         if (!r) return r;
         const region = r.region + 1;
-        setMeta(m => ({ ...m, bestRegion: Math.max(m.bestRegion, Math.min(region, REGIONS.length)),
-          bestEndless: isEndless(r.region) ? Math.max(m.bestEndless ?? 0, endlessStage(r.region)) : m.bestEndless }));
-        if (isEndless(r.region)) {
-          const cleared = endlessStage(r.region);
-          setTimeout(() => { unlock("endless_1"); if (cleared >= 5) unlock("endless_5"); }, 0);
+        const inf = r.mode === "infinite";
+        const endless = isEndless(r.region, r.mode);
+        const cleared = endlessStage(r.region, r.mode);
+        setMeta(m => ({ ...m,
+          bestRegion: inf ? m.bestRegion : Math.max(m.bestRegion, Math.min(region, REGIONS.length)),
+          bestEndless: !inf && endless ? Math.max(m.bestEndless ?? 0, cleared) : m.bestEndless,
+          bestStage: inf ? Math.max(m.bestStage ?? 0, cleared) : m.bestStage }));
+        if (endless && !inf) setTimeout(() => { unlock("endless_1"); if (cleared >= 5) unlock("endless_5"); }, 0);
+        if (inf) setTimeout(() => { if (cleared >= 10) unlock("stage10"); if (cleared >= 25) unlock("stage25"); }, 0);
+        // 무한 스테이지 5개마다 보너스
+        let items = r.items;
+        if (endless && cleared % 5 === 0) {
+          items = { ...items, candy: items.candy + 2, [milestoneStone]: items[milestoneStone] + 1, superPotion: items.superPotion + 2 };
+          setTimeout(() => setToast(`🎁 ${cleared}스테이지 돌파 보너스! 🍬 이상한사탕 x2 · ${ITEMS[milestoneStone].emoji} ${ITEMS[milestoneStone].name} · 💊 고급상처약 x2`), 2000);
         }
-        return { ...r, region, floor: 0, choices: genChoices(region, 0),
+        return { ...r, region, floor: 0, choices: genChoices(region, 0, r.mode), items,
           party: r.party.map(m => ({ ...m, hp: stats(m).maxHp, status: undefined })) };
       });
-      setToast(run && isEndless(run.region) ? "♾️ 구역 돌파! 다음 구역은 더 강해요. 파티 회복 ✨" : "지역 클리어! 파티가 모두 회복되었다 ✨");
+      setToast(run && isEndless(run.region, run.mode) ? `♾️ ${stageLabel(run)} 돌파! 다음은 더 강해요. 파티 회복 ✨` : "지역 클리어! 파티가 모두 회복되었다 ✨");
       setScreen("map"); return;
     }
     setRun(r => r && advance(r)); setScreen("map");
@@ -448,10 +464,10 @@ export default function Game() {
     const b: Battle = {
       kind, party, active, pf: { mon: party[active], atkStage: 0, defStage: 0 }, ef: { mon: enemy, atkStage: 0, defStage: 0 },
       items: { ...run.items }, events: [], evIdx: 0, phase: "anim", result: [], gold: 0, queue, defeated: [],
-      weather: pick(getRegion(run.region).weather ?? ["clear"]),
+      weather: pick(getRegion(run.region, run.mode).weather ?? ["clear"]),
     };
     bRef.current = b;
-    const intro = kind === "boss" ? `👑 ${getRegion(run.region).name}의 주인 ${sp(enemy).name}이(가) 나타났다!`
+    const intro = kind === "boss" ? `👑 ${getRegion(run.region, run.mode).name}의 주인 ${sp(enemy).name}이(가) 나타났다!`
       : kind === "trainer" ? `🧢 라이벌 ${RIVAL_NAME}이(가) 승부를 걸어왔다! "이번엔 내가 이길 거야!"`
       : kind === "elite" ? `💀 강해 보이는 ${sp(enemy).name}이(가) 앞을 막아섰다!`
       : `야생의 ${sp(enemy).name}이(가) 튀어나왔다!`;
@@ -610,7 +626,7 @@ export default function Game() {
     msgs.push(`💚 승리 보너스: 파티의 HP가 ${Math.round(difficulty.heal * 100)}% 회복된다.`);
     unlock("first_win");
     if (b.caught) unlock("catch");
-    if (b.kind === "boss" && !isEndless(run.region)) unlock(`boss_${e.id}`);
+    if (b.kind === "boss" && !isEndless(run.region, run.mode)) unlock(`boss_${e.id}`);
     if (b.kind === "boss" && [249, 384, 151].includes(e.id)) unlock("legend");
     if (b.kind === "elite" || b.kind === "boss" || b.kind === "trainer") {
       b.dropItem = b.kind === "trainer" ? pick(STONE_KEYS) : pick<ItemKey>(["superPotion", "candy", "revive", "ball"]);
@@ -633,7 +649,7 @@ export default function Game() {
       recruit.hp = Math.ceil(stats(recruit).maxHp * 0.6);
     }
     const evos = party.filter(canEvolve).map(m => m.uid);
-    const lastRegion = run.region === REGIONS.length - 1;
+    const lastRegion = run.mode !== "infinite" && run.region === REGIONS.length - 1;
     setRun({ ...run, party, items, gold: run.gold + b.gold, wins: run.wins + 1,
       rivalWins: (run.rivalWins ?? 0) + (b.kind === "trainer" ? 1 : 0) });
     bRef.current = null;
@@ -644,13 +660,15 @@ export default function Game() {
     const b = bRef.current;
     if (b && run) setRun({ ...run, party: b.party });
     bRef.current = null;
-    if (run) setMeta(m => ({ ...m, bestRegion: Math.max(m.bestRegion, Math.min(run.region, REGIONS.length)) }));
+    if (run && run.mode !== "infinite") setMeta(m => ({ ...m, bestRegion: Math.max(m.bestRegion, Math.min(run.region, REGIONS.length)) }));
     save(SAVE_KEY, null); setHasSave(false);
     setScreen("gameover");
   }
 
   // ================== 렌더 ==================
-  const region = getRegion(run?.region ?? 0);
+  const region = getRegion(run?.region ?? 0, run?.mode);
+  const endlessNow = !!run && isEndless(run.region, run.mode);
+  const stageLabel = (r: Run) => r.mode === "infinite" ? `스테이지 ${r.region + 1}` : `무한의 탑 ${endlessStage(r.region)}구역`;
 
   return (
     <div className="game" style={{ ["--region-bg" as string]: region.bg }}>
@@ -714,13 +732,15 @@ export default function Game() {
           <p className="muted">파트너와 함께 5개의 지역을 돌파하고 최후의 탑의 주인을 쓰러뜨려라!</p>
           <div className="btns">
             {hasSave && <button className="primary" onClick={continueRun}>▶ 이어하기</button>}
-            <button className={hasSave ? "" : "primary"} onClick={() => setScreen("starter")}>✨ 새 모험 시작</button>
+            <button className={hasSave ? "" : "primary"} onClick={() => { setModeChoice("story"); setScreen("starter"); }}>✨ 스토리 모드</button>
+            <button className="infinite-btn" onClick={() => { setModeChoice("infinite"); setScreen("starter"); }}>♾️ 무한 모드</button>
           </div>
           <div className="metarow">
             <span>🏆 클리어 {meta.clears}회</span>
             <span>🗺️ 최고 도달 {meta.bestRegion >= REGIONS.length ? "정복!" : `${meta.bestRegion + 1}지역`}</span>
             <span>🌟 색이 다른 포켓몬 {meta.shinies?.length ?? 0}종</span>
-            {(meta.bestEndless ?? 0) > 0 && <span>♾️ 무한의 탑 최고 {meta.bestEndless}구역</span>}
+            {(meta.bestEndless ?? 0) > 0 && <span>🗼 무한의 탑 최고 {meta.bestEndless}구역</span>}
+            {(meta.bestStage ?? 0) > 0 && <span>♾️ 무한 모드 최고 스테이지 {meta.bestStage}</span>}
           </div>
           <div className="btns">
             <button onClick={() => setDexOpen(true)}>📖 도감 {meta.dex.length} / {Object.keys(SPECIES).length}</button>
@@ -738,6 +758,12 @@ export default function Game() {
 
       {screen === "starter" && (
         <div className="panel center">
+          <div className={`modebanner ${modeChoice}`}>
+            {modeChoice === "infinite"
+              ? <><b>♾️ 무한 모드</b><span>스테이지가 끝없이 이어져요! 숲 → 호수 → 동굴 → 화산 → 하늘섬을 돌며 점점 강해지고, 5스테이지마다 전설의 포켓몬 보스와 보너스 선물이 기다려요.</span></>
+              : <><b>✨ 스토리 모드</b><span>5개 지역을 돌파하고 최후의 탑의 뮤츠를 쓰러뜨리세요. 클리어 후에는 무한의 탑에 도전할 수 있어요.</span></>}
+            <button onClick={() => setModeChoice(modeChoice === "infinite" ? "story" : "infinite")}>{modeChoice === "infinite" ? "스토리 모드로 바꾸기" : "무한 모드로 바꾸기"}</button>
+          </div>
           <h3>난이도</h3>
           <div className="difficulty">
             {(Object.keys(DIFFICULTY) as Difficulty[]).map(d => (
@@ -770,7 +796,8 @@ export default function Game() {
         <div className="panel">
           <div className="regionhead">
             <div>
-              <div className="muted small">{isEndless(run.region) ? "♾️ 무한의 탑" : `${run.region + 1} / ${REGIONS.length} 지역`} · {difficulty.emoji} {difficulty.name}</div>
+              <div className="muted small">{endlessNow ? `♾️ ${stageLabel(run)}` : `${run.region + 1} / ${REGIONS.length} 지역`} · {difficulty.emoji} {difficulty.name}
+                {endlessNow && (endlessStage(run.region, run.mode) % 5 === 0 ? " · 🌈 전설 보스 스테이지!" : ` · 🎁 보너스까지 ${5 - (endlessStage(run.region, run.mode) % 5)}스테이지`)}</div>
               <h2>{region.emoji} {region.name}</h2>
             </div>
             <div className="goldbox">💰 {run.gold}G</div>
@@ -899,8 +926,8 @@ export default function Game() {
       {screen === "gameover" && run && (
         <div className="panel center">
           <h2>💫 모험 실패…</h2>
-          <p>{getRegion(run.region).name}에서 쓰러지고 말았다.</p>
-          {isEndless(run.region) && <p>♾️ 무한의 탑 <b>{endlessStage(run.region) - 1}구역</b> 돌파! 대단해요!</p>}
+          <p>{isEndless(run.region, run.mode) ? `${stageLabel(run)} (${getRegion(run.region, run.mode).name})` : getRegion(run.region, run.mode).name}에서 쓰러지고 말았다.</p>
+          {isEndless(run.region, run.mode) && <p className="big-record">♾️ <b>{endlessStage(run.region, run.mode) - 1}</b>{run.mode === "infinite" ? "스테이지" : "구역"} 돌파!{run.mode === "infinite" && (meta.bestStage ?? 0) <= endlessStage(run.region, run.mode) - 1 && endlessStage(run.region, run.mode) > 1 ? " 🏆 최고 기록!" : ""}</p>}
           <p className="muted">승리 {run.wins}회 · 동료 {run.caught}마리 영입</p>
           <div className="partylist">{run.party.map(m => <MonMini key={m.uid} m={m} />)}</div>
           <p className="muted small">도감 기록은 남아 있어요. 다시 도전해 보세요!</p>
